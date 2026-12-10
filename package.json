@@ -7,7 +7,9 @@
   "packageManager": "npm@11.19.1",
   "scripts": {
     "test": "node --test tests/*.test.js",
-    "build": "node --check common/contracts.js && node --check capture/protocol.js && node --check capture/epochs.js && node --check images/elf.js && node --check images/catalog.js && node --check resolve/attribution.js && node --check resolve/trace.js && node --check review/qualification.js && node --check review/compare.js && node --check vault/files.js && node --check vault/cases.js && node --check bin/airbench.js",
-    "acceptance": "node samples/acceptance.js"
+    "build": "node --check common/contracts.js && node --check capture/protocol.js && node --check capture/epochs.js && node --check images/elf.js && node --check images/index.js && node --check images/catalog.js && node --check resolve/attribution.js && node --check resolve/trace.js && node --check resolve/ledger.js && node --check review/qualification.js && node --check review/compare.js && node --check vault/files.js && node --check vault/cases.js && node --check vault/materials.js && node --check vault/handover.js && node --check bin/airbench.js && node --check samples/large-workload.js && node --check samples/benchmark.js",
+    "acceptance": "node samples/acceptance.js",
+    "bench": "node samples/benchmark.js",
+    "bench:check": "node samples/benchmark.js --check"
   }
 }

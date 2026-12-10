@@ -10,12 +10,33 @@ Airbench 为地面台架的处理器采样提供离线复核。它把已登记�
 npm test
 npm run build
 npm run acceptance
+npm run bench:check
 node bin/airbench.js --help
 ```
 
 日常操作先通过 `register` 登记自有 ELF，并将返回的 SHA-256 填入捕获的映射记录。用 `commit` 提交已封存的捕获及阶段策略，新案件的预期修订号填 0。二进制补齐后可以同一捕获重新提交，预期修订号填当前修订。相同输入、策略与归因结果的重试返回同一收据。竞争写入者以同一修订开始时，不同内容最多有一份成为下一版。修订沿用该案件最初的运行号及发行版号。
 
 `show` 查看复核结论，`inspect` 查看函数身份、来源与证据实例。对某一修订，`trace` 按捕获序号查看至多 128 条记录、窗口前后的映射状态及窗口内采样的完整归因解释。序号从 1 开始，首尾均包含。`replay` 用该版原始捕获、策略和当时的可用构建逐字节校验归因与复核结果。`compare` 需要给出两个案件各自的确定修订号。`history` 返回收据链。
+
+### 符号查询资料与跨工位交接
+
+`register` 在登记 ELF 时会顺带生成一份紧凑的**符号查询资料**（`objects/index/<index-sha256>`，容器魔数 `AIRBIDX1`，内含与 `inspectElf` 完全同语义的扁平区间表、规范函数名表、加载段元数据和表体指纹 `tableSha256`），并把“镜像 SHA-256 → 资料摘要”的绑定写入案件库根目录的 `symbol-materials.json`（原子改名更新，跨进程累积）。也可以随时用 `prepare [CASE] [REVISION]` 为全部已登记 ELF、或仅为某修订捕获引用的镜像重建资料；准备工作是一次性的前置成本，归档与重放只做二分查询。
+
+```sh
+node bin/airbench.js --vault VAULT prepare            # 全部已登记镜像
+node bin/airbench.js --vault VAULT prepare CASE 2     # 仅某修订引用的镜像
+node bin/airbench.js --vault A handover CASE BUNDLE_DIR [REVISION]
+node bin/airbench.js --vault B receive BUNDLE_DIR
+node bin/airbench.js --vault B audit CASE [REVISION] [REPORT_FILE]
+```
+
+`handover` 把案件的**整条修订链**收据、各修订引用的捕获/策略/结果对象、捕获映射引用的全部原始 ELF、对应符号资料以及 `HANDOVER.json` 清单（每个文件的角色、字节数与 SHA-256）打包成一个可拷走的目录；当时缺失的原始 ELF 记入 `missingImages`，不会伪造。`receive` 在接收工位逐个核对清单指纹与路径安全性，导入对象并复验收据链，然后用该修订自带的 `sources` 可用性钉选重放焦点修订（旧修订中“镜像缺失”的结论由钉选固定，资料后补不会改写），并对每份资料执行 `verifyIndexAgainstElf`：从随案原始 ELF 重新解析、重算表指纹，判定 `verified`、`wrong-build`（资料绑定到另一镜像）、`incomplete`（表与完整解析不一致）、`missing-index`、`missing-original-elf` 或 `malformed-index`。
+
+`audit` 对一个固定修订输出独立的交接报告：`recorded` 层是该修订封存报告与钉选重放所确立的当时归属（含每个帧的原因），`verification` 层把每个帧的当前证据来源独立标注为三类之一——`case-confirmed-material`（随案资料经原件与收据核对一致且实际由资料路径给出）、`re-derived-from-original-elf`（资料缺失/异构建/不完整，或未经资料路径，改由随案原始 ELF 重新得到证据）、`unverifiable`（映射时序缺口或原件与资料均不可用）；同时给出 `newlyResolvableAfterArchive`（归档后才补齐证据的帧，只作说明，绝不回写旧修订）、阶段汇总 `phaseSummaries` 与全部结构性事件的序号依据 `inventoryBasis`（snapshot/map/unmap/gap/begin/end/seal）。报告可写入 `REPORT_FILE`， stdout 则返回精简摘要。接收工位据此既能得到正确函数，也能说清证据究竟来自随案确认资料、原件重算还是无法复核；原有的单机案件仍可用 `show`/`inspect`/`replay`/`trace` 直接查询。
+
+### 大规模轮转工况与资源预算
+
+`样品` 工况脚本 `samples/large-workload.js` 按现场典型规模生成 36 个各含约 16000 个已定义函数的自有 ELF，以及 288 次观察（36 部件 × 8 轮）；`samples/benchmark.js` 构造两份采样多重集与映像集合完全相同、仅事件顺序不同的捕获（顺部件连续 vs 依次轮转），分别在独立 CLI 子进程中以 `node --max-old-space-size=128` 执行 `commit`，测量归因耗时比、子进程峰值 RSS（`/proc/<pid>/status` VmHWM）与两份归因指纹一致性；`npm run bench:check` 在轮转/连续耗时比 > 3、RSS > 256 MiB 或归因不一致时以非零码失败。优化要点：紧凑类型数组区间表替代每镜像的符号对象图与边界排序、目录级 LRU 紧凑索引缓存（默认预算 96 MiB / 128 项）与每次归因的按摘要备忘，使轮转不再因 12 镜像缓存淘汰而反复整文件读取、SHA 校验和全量解析；事件仍严格按捕获序号顺序驱动映射时序，提速不依赖任何事先重排。
 
 案件目录应位于本地支持原子硬链接的文件系统并由实验室限制访问。回执与对象指纹可检出部分篡改和丢失。需要抵抗设备所有者改写整套案件时，应另行保管可信收据指纹。捕获含运行时地址，证据目录只供获授权的本地工程人员访问。
 
@@ -55,4 +76,4 @@ node bin/airbench.js --help
 
 ## 代码组织
 
-`capture` 负责格式与映射时序，`images` 负责构建身份和 ELF 地址信息，`resolve` 将真实地址映射成可检查的函数证据，`review` 根据证据决定运行和版本对比状态，`vault` 保存原始输入和可验证修订。 `tests` 分别检查各处业务决定，以及同一条记录在中断、补档和回放前后的观察差异。
+`capture` 负责格式与映射时序，`images` 负责构建身份和 ELF 地址信息（`elf.js` 解析；`index.js` 是紧凑符号查询资料的构建、二进制编解码与原件核对；`catalog.js` 负责内容寻址对象、资料注册表、有界索引缓存与归因视图），`resolve` 将真实地址映射成可检查的函数证据（`attribution.js` 聚合归因，`trace.js` 窗口解释，`ledger.js` 全量帧台账与结构序号依据），`review` 根据证据决定运行和版本对比状态，`vault` 保存原始输入和可验证修订（`cases.js` 案件修订与重放，`files.js` 内容寻址/原子发布，`materials.js` 资料准备与核对，`handover.js` 交接打包、接收校验与三源审计）。`samples` 含原生夹具编译、合成 ELF、验收脚本与大规模轮转基准；`tests` 分别检查各处业务决定、同一条记录在中断、补档和回放前后的观察差异，以及紧凑索引等价性、交接证据来源与规模顺序一致性。

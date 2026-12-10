@@ -1,5 +1,8 @@
-import { EvidenceError, requireEvidence } from '../common/contracts.js';
+import { writeFile } from 'node:fs/promises';
+import { EvidenceError, jsonBytes, requireEvidence } from '../common/contracts.js';
 import { CaseVault, MAX_REVISIONS, reviewSummary } from '../vault/cases.js';
+import { prepareVaultMaterials } from '../vault/materials.js';
+import { buildHandoverAudit, packHandover, receiveHandover } from '../vault/handover.js';
 
 const usage = `Airbench ground-rig evidence review
 
@@ -12,9 +15,18 @@ Usage:
   node bin/airbench.js --vault DIRECTORY replay CASE [REVISION]
   node bin/airbench.js --vault DIRECTORY trace CASE REVISION FIRST_SEQUENCE LAST_SEQUENCE
   node bin/airbench.js --vault DIRECTORY compare BASE_CASE BASE_REVISION CANDIDATE_CASE CANDIDATE_REVISION
+  node bin/airbench.js --vault DIRECTORY prepare [CASE] [REVISION]
+  node bin/airbench.js --vault DIRECTORY handover CASE BUNDLE_DIRECTORY [REVISION]
+  node bin/airbench.js --vault DIRECTORY receive BUNDLE_DIRECTORY
+  node bin/airbench.js --vault DIRECTORY audit CASE [REVISION] [REPORT_FILE]
 
 Revision 0 is the expected revision for a new case. A comparison uses two explicit revisions.
 Show returns phase decisions. Inspect returns the full attribution evidence.
+prepare builds compact symbol query materials for all registered ELFs (or one case revision);
+handover packs the case chain, originals, receipts and materials into a transfer directory;
+receive verifies and imports a bundle on the receiving workstation;
+audit reports per-frame evidence provenance: confirmed case material, re-derived original
+evidence, or unverifiable, while keeping each fixed revision's recorded gaps unchanged.
 `;
 
 function revision(value, optional = false, zeroAllowed = false) {
@@ -34,6 +46,10 @@ const counts = new Map([
   ['replay', [1, 2]],
   ['trace', [4, 4]],
   ['compare', [4, 4]],
+  ['prepare', [0, 2]],
+  ['handover', [2, 3]],
+  ['receive', [1, 1]],
+  ['audit', [1, 3]],
 ]);
 
 function readCommand(args) {
@@ -67,6 +83,33 @@ async function run(args) {
       return vault.trace(first, revision(second), Number(third), Number(fourth));
     case 'compare':
       return vault.compare(first, revision(second), third, revision(fourth));
+    case 'prepare':
+      return prepareVaultMaterials(vault, {
+        caseId: first ?? null,
+        revision: second === undefined ? null : revision(second),
+      });
+    case 'handover':
+      return packHandover(vault, first, second, {
+        revision: third === undefined ? null : revision(third),
+      });
+    case 'receive':
+      return receiveHandover(vault, first);
+    case 'audit': {
+      const audit = await buildHandoverAudit(vault, first, revision(second, true));
+      if (third) {
+        await writeFile(third, jsonBytes(audit), { mode: 0o600 });
+        return {
+          caseId: audit.caseId,
+          revision: audit.revision,
+          receipt: audit.receipt,
+          auditFile: third,
+          integrity: audit.integrity,
+          summary: audit.summary,
+          materials: audit.materials.counts,
+        };
+      }
+      return audit;
+    }
   }
 }
 

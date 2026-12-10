@@ -5,7 +5,8 @@ import {
   parseJson, requireEvidence, sha256,
 } from '../common/contracts.js';
 import { CAPTURE_LIMIT } from '../capture/protocol.js';
-import { ImageCatalog } from '../images/catalog.js';
+import { ImageCatalog, IMAGE_LIMIT } from '../images/catalog.js';
+import { INDEX_LIMIT } from '../images/index.js';
 import { attributeCapture } from '../resolve/attribution.js';
 import { traceWindow } from '../resolve/trace.js';
 import { compareReleases } from '../review/compare.js';
@@ -19,6 +20,11 @@ const layout = {
   capture: [CAPTURE_LIMIT, 'raw capture'],
   policy: [POLICY_LIMIT, 'review policy'],
   result: [RESULT_LIMIT, 'attribution and review'],
+};
+const objectLimits = {
+  ...layout,
+  images: [IMAGE_LIMIT, 'registered ELF image'],
+  index: [INDEX_LIMIT, 'symbol query index'],
 };
 
 function receiptName(number) {
@@ -80,8 +86,44 @@ export class CaseVault {
     this.#catalog = new ImageCatalog(this.#root);
   }
 
+  get rootPath() {
+    return this.#root;
+  }
+
+  get symbolCatalog() {
+    return this.#catalog;
+  }
+
+  caseDirectory(caseId) {
+    return this.#case(caseId);
+  }
+
   register(path) {
     return this.#catalog.register(path);
+  }
+
+  /** Read a content-addressed vault object by type; throws when missing. */
+  async readObject(type, digest) {
+    const spec = objectLimits[type];
+    requireEvidence(spec, 'USAGE', `unknown vault object type ${type}`);
+    const bytes = await fetchObject(this.#objects(type), digest, spec[0], spec[1]);
+    requireEvidence(bytes !== null, 'EVIDENCE_INTEGRITY', `receipt references missing ${spec[1]} ${digest}`);
+    return bytes;
+  }
+
+  /** Read a content-addressed vault object, returning null when absent. */
+  async readObjectMaybe(type, digest) {
+    const spec = objectLimits[type];
+    requireEvidence(spec, 'USAGE', `unknown vault object type ${type}`);
+    return fetchObject(this.#objects(type), digest, spec[0], spec[1]);
+  }
+
+  /** Store bytes under objects/<type>/<sha256(bytes)>; returns the digest. */
+  async writeObject(type, bytes) {
+    const spec = objectLimits[type];
+    requireEvidence(spec, 'USAGE', `unknown vault object type ${type}`);
+    requireEvidence(bytes.length <= spec[0], 'INPUT_LIMIT', `${spec[1]} exceeds ${spec[0]} bytes`);
+    return storeObject(this.#objects(type), bytes, spec[0], spec[1]);
   }
 
   #case(caseId) {

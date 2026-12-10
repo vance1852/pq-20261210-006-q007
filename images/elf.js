@@ -241,7 +241,7 @@ function regionAt(regions, virtualAddress) {
   return region && virtualAddress < region.end ? region : null;
 }
 
-export function inspectElf(bytes) {
+export function parseElf(bytes) {
   const info = header(bytes);
   const { loads, notes } = programs(bytes, info);
   const sectionTable = sections(bytes, info);
@@ -253,9 +253,21 @@ export function inspectElf(bytes) {
     type: info.type,
     buildId,
     loads,
-    symbolCount: symbols.length,
+    symbols,
+    regions,
+  };
+}
+
+export function inspectElf(bytes) {
+  const table = parseElf(bytes);
+  return {
+    arch: table.arch,
+    type: table.type,
+    buildId: table.buildId,
+    loads: table.loads,
+    symbolCount: table.symbols.length,
     symbolAt(virtualAddress) {
-      const region = regionAt(regions, virtualAddress);
+      const region = regionAt(table.regions, virtualAddress);
       if (!region) return { reason: 'no-symbol' };
       if (region.symbol === null) return { reason: 'ambiguous-symbol' };
       const { start, end, name, aliases } = region.symbol;
